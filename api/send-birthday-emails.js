@@ -2,25 +2,27 @@
 // Vercel serverless funksjon som kjører automatisk hver dag kl. 08:00
 // Henter alle personer fra Supabase, sjekker bursdager, sender e-post via Resend
 
-const SUPABASE_URL = "https://dkmdgrfvzdgnzylhqcko.supabase.co";
-const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrbWRncmZ2emRnbnp5bGhxY2tvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzI5Njg3ODIsImV4cCI6MjA4ODU0NDc4Mn0.YktstZkUdegC9Xtj4VHylZFjHavoGQXVSrgsmU43Od0";
-const RESEND_API_KEY = "re_JSjYKBd5_NLhRsiuGP8fmSDL5EHDj3rNW";
-const FROM_EMAIL = "Bursdagstracker <noreply@shahiftah.me>";
+import { resendKey, fromEmail, missingConfig, fetchPeople, esc } from "./_config.js";
 
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  // Vercel Cron sender «Authorization: Bearer <CRON_SECRET>» når CRON_SECRET er satt.
+  // Da kan ingen andre starte utsendelsen ved å åpne adressen.
+  if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+    return res.status(401).json({ error: "Ikke tillatt" });
+  }
+
+  const missing = missingConfig();
+  if (missing.length) {
+    return res.status(500).json({ error: `Mangler miljøvariabler: ${missing.join(", ")}` });
+  }
+
   try {
     // 1. Hent alle personer fra Supabase
-    const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/people?select=*`, {
-      headers: {
-        apikey: SUPABASE_ANON,
-        Authorization: `Bearer ${SUPABASE_ANON}`,
-      },
-    });
-    const people = await dbRes.json();
+    const people = await fetchPeople("select=*");
 
     // 2. Finn hvem som har bursdag i dag
     const today = new Date();
@@ -44,13 +46,13 @@ export default async function handler(req, res) {
       const emailRes = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${RESEND_API_KEY}`,
+          Authorization: `Bearer ${resendKey()}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: FROM_EMAIL,
+          from: fromEmail(),
           to: [person.email],
-          subject: `🎂 Gratulerer med dagen, ${person.name}!`,
+          subject: `🎂 Gratulerer med dagen, ${String(person.name).replace(/[\r\n]/g, " ")}!`,
           html: `
             <!DOCTYPE html>
             <html lang="no">
@@ -74,7 +76,7 @@ export default async function handler(req, res) {
                     <tr>
                       <td style="padding:36px 40px;">
                         <p style="margin:0 0 16px;font-size:16px;color:#1F2933;line-height:1.6;">
-                          Hei <strong>${person.name}</strong>! 👋
+                          Hei <strong>${esc(person.name)}</strong>! 👋
                         </p>
                         <p style="margin:0 0 16px;font-size:15px;color:#52606D;line-height:1.7;">
                           I dag fyller du <strong style="color:#1D4ED8;">${age} år</strong> — og det er en god grunn til å feire!
@@ -102,7 +104,7 @@ export default async function handler(req, res) {
                       <td style="background:#F4F5F7;padding:20px 40px;text-align:center;border-top:1px solid #E4E7EB;">
                         <p style="margin:0;font-size:12px;color:#9AA5B4;line-height:1.6;">
                           Denne e-posten ble sendt automatisk av Bursdagstracker.<br>
-                          ${person.department ? `Avdeling: ${person.department}` : ""}
+                          ${person.department ? `Avdeling: ${esc(person.department)}` : ""}
                         </p>
                       </td>
                     </tr>
@@ -117,17 +119,12 @@ export default async function handler(req, res) {
       });
 
       const emailData = await emailRes.json();
-      results.push({
-        name: person.name,
-        email: person.email,
-        status: emailRes.ok ? "sendt" : "feil",
-        data: emailData,
-      });
+      if (!emailRes.ok) console.error("Resend-feil:", emailData);
+      results.push({ status: emailRes.ok ? "sendt" : "feil" });
     }
 
     return res.status(200).json({
-      message: `Sendte ${results.filter(r => r.status === "sendt").length} e-post(er)`,
-      results,
+      message: `Sendte ${results.filter(r => r.status === "sendt").length} av ${results.length} e-post(er)`,
     });
 
   } catch (error) {
