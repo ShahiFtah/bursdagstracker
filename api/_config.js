@@ -34,3 +34,25 @@ export async function fetchPeople(query = "select=*") {
 export function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+// Sjekker innloggingen til den som kaller, og at e-posten står i «allowed_emails».
+// Finnes ikke tabellen ennå (før databasen er låst), holder det å være innlogget.
+export async function requireAllowedUser(req) {
+  const m = /^Bearer (.+)$/.exec(req.headers.authorization || "");
+  if (!m) return { ok: false, status: 401, error: "Du må være logget inn" };
+  const { url, service } = env();
+  const u = await fetch(`${url}/auth/v1/user`, { headers: { apikey: service, Authorization: `Bearer ${m[1]}` } });
+  if (!u.ok) return { ok: false, status: 401, error: "Innloggingen er utløpt. Logg inn på nytt." };
+  const user = await u.json();
+  const email = String(user.email || "").toLowerCase();
+  const headers = service.startsWith("sb_") ? { apikey: service } : { apikey: service, Authorization: `Bearer ${service}` };
+  const a = await fetch(`${url}/rest/v1/allowed_emails?select=email&email=ilike.${encodeURIComponent(email)}&limit=1`, { headers });
+  if (a.status === 404) return { ok: true, email }; // tabellen er ikke laget ennå
+  if (!a.ok) {
+    const body = await a.json().catch(() => ({}));
+    if (body.code === "PGRST205" || body.code === "42P01") return { ok: true, email };
+    return { ok: false, status: 500, error: "Kunne ikke sjekke tilgang" };
+  }
+  const rows = await a.json();
+  return rows.length ? { ok: true, email } : { ok: false, status: 403, error: "E-posten din har ikke tilgang" };
+}
