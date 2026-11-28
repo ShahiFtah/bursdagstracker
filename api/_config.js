@@ -22,7 +22,9 @@ export function missingConfig() {
 export async function fetchPeople(query = "select=*") {
   const { url, service } = env();
   const r = await fetch(`${url}/rest/v1/people?${query}`, {
-    headers: { apikey: service, Authorization: `Bearer ${service}` },
+    // Nye nøkler (sb_secret_…) er ikke JWT-er og skal bare stå i «apikey».
+    // Gamle service_role-nøkler (eyJ…) trenger også «Authorization».
+    headers: service.startsWith("sb_") ? { apikey: service } : { apikey: service, Authorization: `Bearer ${service}` },
   });
   if (!r.ok) throw new Error(`Supabase svarte ${r.status}`);
   return r.json();

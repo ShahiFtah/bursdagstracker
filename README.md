@@ -208,7 +208,7 @@ Hemmelige nøkler ligger **ikke** i koden. Legg inn disse i Vercel for Productio
 
 | Navn | Hvor du finner den |
 |------|--------------------|
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → `service_role` (hemmelig, bare på serveren) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API Keys → **Secret key** (`sb_secret_…`). Den gamle `service_role`-nøkkelen virker også, men pensjoneres i 2027 |
 | `RESEND_API_KEY` | Resend → API Keys → Create API Key |
 | `CRON_SECRET` | Fritt valgt lang tilfeldig tekst. Vercel Cron sender den automatisk, så ingen andre kan starte utsendelsen |
 | `SUPABASE_URL` *(valgfri)* | Supabase → Project Settings → API → Project URL |
