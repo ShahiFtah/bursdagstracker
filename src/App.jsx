@@ -1,34 +1,26 @@
 import { useState, useMemo, useEffect } from "react";
 
-const SUPABASE_URL = "https://dkmdgrfvzdgnzylhqcko.supabase.co";
-const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrbWRncmZ2emRnbnp5bGhxY2tvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzI5Njg3ODIsImV4cCI6MjA4ODU0NDc4Mn0.YktstZkUdegC9Xtj4VHylZFjHavoGQXVSrgsmU43Od0";
+import { SUPABASE_URL, authHeaders, readSessionFromUrl, getUser, sendLoginLink, signOut } from "./auth.js";
 
 const db = {
   async getAll() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/people?select=*&order=birthday`, {
-      headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${SUPABASE_ANON}` }
-    });
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/people?select=*&order=birthday`, { headers: await authHeaders() });
     if (!res.ok) throw new Error("Kunne ikke hente data");
     return res.json();
   },
   async insert(person) {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/people`, {
       method: "POST",
-      headers: {
-        apikey: SUPABASE_ANON,
-        Authorization: `Bearer ${SUPABASE_ANON}`,
-        "Content-Type": "application/json",
-        Prefer: "return=representation"
-      },
+      headers: await authHeaders({ "Content-Type": "application/json", Prefer: "return=representation" }),
       body: JSON.stringify(person)
     });
     if (!res.ok) throw new Error("Kunne ikke lagre person");
     return res.json();
   },
   async delete(id) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/people?id=eq.${id}`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/people?id=eq.${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${SUPABASE_ANON}` }
+      headers: await authHeaders()
     });
     if (!res.ok) throw new Error("Kunne ikke slette person");
   }
@@ -197,7 +189,7 @@ function initials(name) {
   return name.trim().split(/\s+/).slice(0,2).map(n => n[0]).join("").toUpperCase();
 }
 
-export default function BirthdayTracker() {
+function BirthdayTracker({ user, onSignOut }) {
   const [people, setPeople] = useState([]);
   const [loading, setLoading] = useState(true);
   const [globalError, setGlobalError] = useState(null);
@@ -299,7 +291,7 @@ export default function BirthdayTracker() {
     try {
       const res = await fetch("/api/send-manual-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           name: emailTarget.name,
           email: emailTarget.email,
@@ -325,6 +317,10 @@ export default function BirthdayTracker() {
       <div className="bt-root" role="main">
         <div className="bt-wrap">
 
+          <div className="bt-userbar">
+            <span>Logget inn som <strong>{user?.email}</strong></span>
+            <button type="button" className="bt-linkbtn" onClick={onSignOut}>Logg ut</button>
+          </div>
           <header className="bt-header">
             <div className="bt-brand">
               <div className="bt-brand-icon" aria-hidden="true">📋</div>
@@ -552,3 +548,68 @@ export default function BirthdayTracker() {
   );
 }
 
+const loginCss = `
+  .bt-userbar { display:flex; justify-content:flex-end; align-items:center; gap:12px; font-size:13px; color:#52606D; margin-bottom:18px; flex-wrap:wrap; }
+  .bt-linkbtn { background:none; border:0; color:#1D4ED8; font:inherit; font-weight:600; cursor:pointer; padding:6px 2px; text-decoration:underline; text-underline-offset:3px; }
+  .bt-linkbtn:focus-visible, .bt-login button:focus-visible, .bt-login input:focus-visible { outline:3px solid #93C5FD; outline-offset:2px; }
+  body { margin:0; background:#F4F5F7; }
+  .bt-login, .bt-login * { box-sizing:border-box; }
+  .bt-login { max-width:420px; margin:12vh 16px 0; margin-inline:max(16px, calc((100% - 420px) / 2)); background:#fff; border:1px solid #E4E7EB; border-radius:16px; padding:32px 28px; font-family:'Outfit',system-ui,sans-serif; color:#1F2933; }
+  .bt-login h1 { font-family:'Libre Baskerville',Georgia,serif; font-size:24px; margin:0 0 6px; }
+  .bt-login p { color:#52606D; font-size:15px; line-height:1.5; margin:0 0 20px; }
+  .bt-login label { display:block; font-size:13px; font-weight:600; margin-bottom:6px; }
+  .bt-login input { width:100%; font:inherit; font-size:16px; padding:12px 14px; border:1px solid #CBD2D9; border-radius:10px; }
+  .bt-login button { width:100%; margin-top:14px; min-height:46px; border:0; border-radius:10px; background:#1D4ED8; color:#fff; font:inherit; font-size:15px; font-weight:600; cursor:pointer; }
+  .bt-login button:disabled { opacity:.6; cursor:default; }
+  .bt-login .msg { margin-top:14px; font-size:14px; padding:10px 12px; border-radius:10px; }
+  .bt-login .ok { background:#ECFDF5; color:#065F46; }
+  .bt-login .err { background:#FEF2F2; color:#B91C1C; }
+`;
+
+// Innloggingsport: ingen passord – en engangslenke sendes på e-post.
+export default function App() {
+  const [user, setUser] = useState(undefined); // undefined = sjekker, null = ikke innlogget
+  const [email, setEmail] = useState("");
+  const [status, setStatus] = useState({ type: "", text: "" });
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    const { error } = readSessionFromUrl();
+    if (error) setStatus({ type: "err", text: `Lenken virket ikke: ${error}. Be om en ny.` });
+    getUser().then(u => setUser(u || null)).catch(() => setUser(null));
+  }, []);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!/\S+@\S+\.\S+/.test(email)) { setStatus({ type: "err", text: "Skriv inn en gyldig e-postadresse." }); return; }
+    setSending(true); setStatus({ type: "", text: "" });
+    try {
+      await sendLoginLink(email);
+      setStatus({ type: "ok", text: `Sjekk innboksen til ${email.trim()}. Trykk på lenken i e-posten for å logge inn. Se også i søppelpost.` });
+    } catch (err) {
+      setStatus({ type: "err", text: err.message });
+    } finally { setSending(false); }
+  };
+
+  const handleSignOut = async () => { await signOut(); setUser(null); setStatus({ type: "", text: "" }); };
+
+  if (user === undefined) return <div style={{ padding: 40, fontFamily: "system-ui", color: "#52606D" }} role="status">Laster…</div>;
+
+  if (!user) return (
+    <>
+      <style>{loginCss}</style>
+      <main className="bt-login">
+        <h1>Bursdagsoversikt</h1>
+        <p>Logg inn med e-posten din. Du får en lenke på e-post, så du trenger ikke noe passord.</p>
+        <form onSubmit={submit} noValidate>
+          <label htmlFor="bt-email">E-post</label>
+          <input id="bt-email" type="email" autoComplete="email" inputMode="email" value={email} onChange={e => setEmail(e.target.value)} required />
+          <button type="submit" disabled={sending}>{sending ? "Sender…" : "Send meg innloggingslenke"}</button>
+        </form>
+        {status.text && <div className={`msg ${status.type}`} role={status.type === "err" ? "alert" : "status"}>{status.text}</div>}
+      </main>
+    </>
+  );
+
+  return (<><style>{loginCss}</style><BirthdayTracker user={user} onSignOut={handleSignOut} /></>);
+}

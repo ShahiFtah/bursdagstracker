@@ -1,5 +1,5 @@
 // api/send-manual-email.js
-import { resendKey, fromEmail, missingConfig, fetchPeople, esc } from "./_config.js";
+import { resendKey, fromEmail, missingConfig, fetchPeople, esc, requireAllowedUser } from "./_config.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -9,6 +9,13 @@ export default async function handler(req, res) {
   const missing = missingConfig();
   if (missing.length) {
     return res.status(500).json({ error: `Mangler miljøvariabler: ${missing.join(", ")}` });
+  }
+
+  try {
+    const auth = await requireAllowedUser(req);
+    if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
+  } catch (e) {
+    return res.status(500).json({ error: "Kunne ikke sjekke innlogging" });
   }
 
   const { name, email, message } = req.body || {};

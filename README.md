@@ -215,3 +215,20 @@ Hemmelige nøkler ligger **ikke** i koden. Legg inn disse i Vercel for Productio
 
 E-postjobben og «send hilsen» bruker servernøkkelen, så de virker også når Row Level Security er slått på.
 «Send hilsen» sender bare til e-poster som står i listen.
+
+---
+
+## 🔑 Innlogging (uten passord)
+
+Du logger inn med e-postlenke: skriv e-posten din, trykk på lenken du får, og du er inne. Ingen passord å glemme.
+
+**Engangsoppsett i Supabase:**
+1. Authentication → URL Configuration
+   - Site URL: `https://bursdagstracker.vercel.app`
+   - Redirect URLs: legg til `https://bursdagstracker.vercel.app/**`
+2. *(For at familien skal få innloggingslenker)* Authentication → Emails → SMTP Settings → slå på egen SMTP:
+   - Host `smtp.resend.com`, port `465`, brukernavn `resend`, passord = en Resend API-nøkkel
+   - Avsender: `noreply@shahiftah.me`
+3. Når innloggingen virker: kjør `supabase/laas-databasen.sql` i SQL Editor. Da kan bare e-poster i `allowed_emails` se og endre listen.
+
+**Gi noen tilgang:** Table Editor → `allowed_emails` → Insert row → e-posten deres.
