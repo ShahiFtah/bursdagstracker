@@ -1,28 +1,46 @@
 // api/send-manual-email.js
-const RESEND_API_KEY = "re_JSjYKBd5_NLhRsiuGP8fmSDL5EHDj3rNW";
-const FROM_EMAIL = "Bursdagstracker <noreply@shahiftah.me>";
+import { resendKey, fromEmail, missingConfig, fetchPeople, esc } from "./_config.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const { name, email, message } = req.body;
+  const missing = missingConfig();
+  if (missing.length) {
+    return res.status(500).json({ error: `Mangler miljøvariabler: ${missing.join(", ")}` });
+  }
+
+  const { name, email, message } = req.body || {};
   if (!name || !email || !message) {
     return res.status(400).json({ error: "Mangler navn, e-post eller melding" });
+  }
+  if (String(message).length > 2000 || String(name).length > 120) {
+    return res.status(400).json({ error: "Meldingen er for lang" });
+  }
+
+  // Send bare til personer som faktisk står i bursdagslisten.
+  // Det hindrer at fremmede bruker endepunktet til å sende e-post til hvem som helst.
+  try {
+    const match = await fetchPeople(`select=id&email=eq.${encodeURIComponent(String(email).trim())}&limit=1`);
+    if (!Array.isArray(match) || match.length === 0) {
+      return res.status(403).json({ error: "Mottakeren finnes ikke i listen" });
+    }
+  } catch (e) {
+    return res.status(500).json({ error: "Kunne ikke sjekke mottakeren" });
   }
 
   try {
     const emailRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${RESEND_API_KEY}`,
+        Authorization: `Bearer ${resendKey()}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: FROM_EMAIL,
-        to: [email],
-        subject: `En hilsen til deg, ${name}!`,
+        from: fromEmail(),
+        to: [String(email).trim()],
+        subject: `En hilsen til deg, ${String(name).replace(/[\r\n]/g, " ")}!`,
         html: `
           <!DOCTYPE html>
           <html lang="no">
@@ -39,11 +57,11 @@ export default async function handler(req, res) {
                   </tr>
                   <tr>
                     <td style="padding:36px 40px;">
-                      <p style="margin:0 0 16px;font-size:16px;color:#1F2933;">Hei <strong>${name}</strong>! 👋</p>
+                      <p style="margin:0 0 16px;font-size:16px;color:#1F2933;">Hei <strong>${esc(name)}</strong>! 👋</p>
                       <table width="100%" cellpadding="0" cellspacing="0">
                         <tr>
                           <td style="background:#F4F5F7;border-left:4px solid #1D4ED8;border-radius:0 8px 8px 0;padding:16px 20px;">
-                            <p style="margin:0;font-size:15px;color:#1F2933;line-height:1.8;white-space:pre-line;">${message}</p>
+                            <p style="margin:0;font-size:15px;color:#1F2933;line-height:1.8;white-space:pre-line;">${esc(message)}</p>
                           </td>
                         </tr>
                       </table>

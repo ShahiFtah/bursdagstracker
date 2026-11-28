@@ -198,3 +198,20 @@ Applikasjonen er bygget med fokus på tilgjengelighet:
 Laget av **Shahi Ftah**
 - GitHub: [@ShahiFtah](https://github.com/ShahiFtah)
 - Nettside: [shahiftah.me](https://shahiftah.me)
+
+
+---
+
+## 🔐 Oppsett av nøkler (Vercel → Settings → Environment Variables)
+
+Hemmelige nøkler ligger **ikke** i koden. Legg inn disse i Vercel for Production:
+
+| Navn | Hvor du finner den |
+|------|--------------------|
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → `service_role` (hemmelig, bare på serveren) |
+| `RESEND_API_KEY` | Resend → API Keys → Create API Key |
+| `CRON_SECRET` | Fritt valgt lang tilfeldig tekst. Vercel Cron sender den automatisk, så ingen andre kan starte utsendelsen |
+| `SUPABASE_URL` *(valgfri)* | Supabase → Project Settings → API → Project URL |
+
+E-postjobben og «send hilsen» bruker servernøkkelen, så de virker også når Row Level Security er slått på.
+«Send hilsen» sender bare til e-poster som står i listen.
