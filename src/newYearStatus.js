@@ -1,4 +1,4 @@
-// Husker i denne nettleseren hvem som har fått nyttårshilsenen: { personId: tidspunkt }.
+// Husker i denne nettleseren hvem som har fått nyttårshilsenen: { personId: status }.
 
 // I desember ønsker vi godt nytt år for året som kommer, ellers for året vi er i.
 export function newYear() {
@@ -22,8 +22,14 @@ export function loadDraft() {
 export function saveDraft(draft) {
   try { localStorage.setItem(`${key()}-utkast`, JSON.stringify(draft)); } catch { /* privat modus */ }
 }
-export function markSent(id) {
-  const at = new Date().toISOString();
-  try { localStorage.setItem(key(), JSON.stringify({ ...loadSent(), [id]: at })); } catch { /* privat modus */ }
-  return at;
+// En verdi er enten et tidspunkt (sendt nå) eller { emailId, at } (planlagt).
+export function markSent(id, value) {
+  try { localStorage.setItem(key(), JSON.stringify({ ...loadSent(), [id]: value })); } catch { /* privat modus */ }
 }
+export function unmark(id) {
+  const all = loadSent();
+  delete all[id];
+  try { localStorage.setItem(key(), JSON.stringify(all)); } catch { /* privat modus */ }
+}
+export const timeOf = (v) => (typeof v === "string" ? v : v.at);
+export const isPlanned = (v) => !!v && typeof v === "object" && new Date(v.at) > new Date();

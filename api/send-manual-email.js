@@ -20,7 +20,7 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Kunne ikke sjekke innlogging" });
   }
 
-  const { name, message, type, style, test } = req.body || {};
+  const { name, message, type, style, test, scheduledAt } = req.body || {};
   // En test går alltid til den som er innlogget, uansett hva som sendes inn.
   const email = test === true ? auth.email : req.body?.email;
   const isNewYear = type === "nyttar";
@@ -29,6 +29,16 @@ export default async function handler(req, res) {
   }
   if (String(message).length > 2000 || String(name).length > 120) {
     return res.status(400).json({ error: "Meldingen er for lang" });
+  }
+
+  // Planlagt sending: Resend tar imot tidspunkter opptil 30 dager fram i tid.
+  let sendAt = null;
+  if (scheduledAt && test !== true) {
+    sendAt = new Date(scheduledAt);
+    const inMs = sendAt.getTime() - Date.now();
+    if (!(inMs > 0 && inMs <= 30 * 86400000)) {
+      return res.status(400).json({ error: "Tidspunktet må være fram i tid, og innen 30 dager" });
+    }
   }
 
   // Send bare til personer som faktisk står i bursdagslisten.
@@ -53,6 +63,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         from: fromEmail(),
         to: [String(email).trim()],
+        ...(sendAt && { scheduled_at: sendAt.toISOString() }),
         subject: newYear ? newYear.subject : `En hilsen til deg, ${String(name).replace(/[\r\n]/g, " ")}!`,
         html: newYear ? newYear.html : `
           <!DOCTYPE html>
@@ -99,7 +110,8 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: err.message || "Kunne ikke sende e-post" });
     }
 
-    return res.status(200).json({ message: `E-post sendt til ${email}` });
+    const { id } = await emailRes.json().catch(() => ({}));
+    return res.status(200).json({ message: sendAt ? `E-post planlagt til ${email}` : `E-post sendt til ${email}`, id });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }

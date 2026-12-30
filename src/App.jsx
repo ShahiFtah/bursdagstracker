@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 
 import { SUPABASE_URL, authHeaders, readSessionFromUrl, getUser, sendLoginLink, signOut } from "./auth.js";
 import NewYearModal from "./NewYearModal.jsx";
-import { newYear, loadSent, isNewYearSeason } from "./newYearStatus.js";
+import { newYear, loadSent, isNewYearSeason, isPlanned } from "./newYearStatus.js";
 
 const db = {
   async getAll() {
@@ -232,7 +232,8 @@ function BirthdayTracker({ user, onSignOut }) {
 
   const todayPeople = people.filter(p => getDaysUntil(p.birthday) === 0);
   const newYearSent = loadSent();
-  const newYearCount = people.filter(p => newYearSent[p.id]).length;
+  const newYearPlanned = people.filter(p => isPlanned(newYearSent[p.id])).length;
+  const newYearCount = people.filter(p => newYearSent[p.id]).length - newYearPlanned;
   const nextUp = sorted.find(p => getDaysUntil(p.birthday) > 0);
 
   // Add person
@@ -394,9 +395,9 @@ function BirthdayTracker({ user, onSignOut }) {
             )}
           </div>
 
-          {isNewYearSeason() && newYearCount > 0 && (
+          {isNewYearSeason() && newYearCount + newYearPlanned > 0 && (
             <div className="bt-db-badge" role="status">
-              🎆 Nyttårshilsen {newYear()}: sendt til {newYearCount} av {people.length}
+              🎆 Nyttårshilsen {newYear()}: sendt til {newYearCount} av {people.length}{newYearPlanned > 0 && `, planlagt til ${newYearPlanned}`}
             </div>
           )}
 

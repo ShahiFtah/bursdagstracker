@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { authHeaders } from "./auth.js";
-import { newYear, loadSent, markSent, loadDraft, saveDraft } from "./newYearStatus.js";
+import { newYear, loadSent, markSent, loadDraft, saveDraft, unmark, timeOf, isPlanned } from "./newYearStatus.js";
 import { newYearEmail, COLORS, FONTS, SIZES, ALIGNS, DEFAULT_STYLE } from "../api/_newYearEmail.js";
 
 // Pause mellom hver e-post, så vi holder oss under fartsgrensen til Resend.
@@ -16,16 +16,28 @@ const BADGE = {
   none: { background: "#F4F5F7", color: "#52606D" },
 };
 
-async function sendEmail(body) {
-  const res = await fetch("/api/send-manual-email", {
+async function post(url, body) {
+  const res = await fetch(url, {
     method: "POST",
     headers: await authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ ...body, type: "nyttar" }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Kunne ikke sende");
+    throw new Error(err.error || "Noe gikk galt");
   }
+  return res.json().catch(() => ({}));
+}
+const sendEmail = (body) => post("/api/send-manual-email", { ...body, type: "nyttar" });
+
+const pad = (n) => String(n).padStart(2, "0");
+const toDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// Forslag: nyttårsaften kl. 18:00, eller i morgen kl. 12:00 hvis den er passert.
+function suggestTime() {
+  const now = new Date();
+  const eve = new Date(now.getFullYear(), 11, 31, 18);
+  if (now.getMonth() === 11 && eve > now) return { date: toDate(eve), time: "18:00" };
+  return { date: toDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)), time: "12:00" };
 }
 
 function Choice({ legend, options, value, onChange }) {
@@ -64,6 +76,8 @@ export default function NewYearModal({ people, user, onClose }) {
   const [style, setStyle] = useState(() => ({ ...DEFAULT_STYLE, ...loadDraft().style }));
   const change = (field) => (value) => setStyle((s) => ({ ...s, [field]: value }));
   const textRef = useRef(null);
+  const [planned, setPlanned] = useState(false); // false = send nå, true = velg tidspunkt
+  const [when, setWhen] = useState(suggestTime);
   const [testStatus, setTestStatus] = useState({ kind: "", text: "" });
   const [testing, setTesting] = useState(false);
   useEffect(() => saveDraft({ message, style }), [message, style]);
@@ -77,12 +91,14 @@ export default function NewYearModal({ people, user, onClose }) {
   // De som allerede har fått e-posten, kan ikke velges på nytt.
   const unsent = people.filter((p) => !sent[p.id]);
   const recipients = unsent.filter((p) => selected.has(p.id));
-  const sentCount = people.length - unsent.length;
+  const plannedPeople = people.filter((p) => isPlanned(sent[p.id]));
+  const sentCount = people.length - unsent.length - plannedPeople.length;
   const failedCount = unsent.filter((p) => failed[p.id]).length;
   const allSelected = unsent.length > 0 && recipients.length === unsent.length;
   const toggleAll = () => setSelected(new Set(allSelected ? [] : unsent.map((p) => p.id)));
   const badge = (p) => {
-    if (sent[p.id]) return ["sent", `✓ Sendt ${fmtTime(sent[p.id])}`];
+    if (isPlanned(sent[p.id])) return ["busy", `🕒 Planlagt ${fmtTime(timeOf(sent[p.id]))}`];
+    if (sent[p.id]) return ["sent", `✓ Sendt ${fmtTime(timeOf(sent[p.id]))}`];
     if (current === p.id) return ["busy", "Sender…"];
     if (failed[p.id]) return ["failed", "✕ Feilet"];
     return ["none", "Ikke sendt"];
@@ -125,21 +141,59 @@ export default function NewYearModal({ people, user, onClose }) {
 
   const sendAll = async () => {
     if (!message.trim()) { setError("Skriv en melding før du sender"); return; }
-    if (!window.confirm(`Sende nyttårshilsen til ${recipients.length} person(er)?`)) return;
+    let at = null;
+    if (planned) {
+      at = new Date(`${when.date}T${when.time}`);
+      const inMs = at.getTime() - Date.now();
+      if (Number.isNaN(inMs)) { setError("Velg både dato og klokkeslett"); return; }
+      if (inMs < 5 * 60000) { setError("Tidspunktet må være minst fem minutter fram i tid"); return; }
+      if (inMs > 30 * 86400000) { setError("Du kan planlegge opptil 30 dager fram i tid"); return; }
+    }
+    if (!window.confirm(at
+      ? `Planlegge nyttårshilsen til ${recipients.length} person(er) ${fmtTime(at)}?`
+      : `Sende nyttårshilsen til ${recipients.length} person(er) nå?`)) return;
     setSending(true); setError("");
     setFailed({});
     for (const [i, person] of recipients.entries()) {
       if (i > 0) await wait(PAUSE_MS);
       setCurrent(person.id);
       try {
-        await sendEmail({ name: person.name, email: person.email, message: message.trim(), style });
-        const at = markSent(person.id);
-        setSent((s) => ({ ...s, [person.id]: at }));
+        const { id } = await sendEmail({ name: person.name, email: person.email, message: message.trim(), style, scheduledAt: at?.toISOString() });
+        const value = at ? { emailId: id, at: at.toISOString() } : new Date().toISOString();
+        markSent(person.id, value);
+        setSent((s) => ({ ...s, [person.id]: value }));
       } catch (err) {
         setFailed((f) => ({ ...f, [person.id]: err.message || "Kunne ikke sende" }));
       }
     }
     setCurrent(null);
+    setSending(false);
+  };
+
+  const cancelPlanned = async () => {
+    if (!window.confirm(`Avbryte ${plannedPeople.length} planlagte e-post(er)?`)) return;
+    setSending(true); setError("");
+    const forget = (list) => {
+      list.forEach((p) => unmark(p.id));
+      setSent(loadSent());
+    };
+    const notCanceled = [];
+    let reason = "";
+    for (const [i, person] of plannedPeople.entries()) {
+      if (i > 0) await wait(PAUSE_MS);
+      try {
+        await post("/api/cancel-email", { id: sent[person.id].emailId });
+        forget([person]);
+      } catch (err) {
+        notCanceled.push(person);
+        reason = err.message;
+      }
+    }
+    if (notCanceled.length) {
+      // Hvis e-posten alt er avbrutt på resend.com, må planen kunne fjernes her også.
+      if (window.confirm(`${notCanceled.length} e-post(er) kunne ikke avbrytes herfra (${reason}). Du kan avbryte dem på resend.com under Emails.\n\nTrykk OK bare hvis du allerede har avbrutt dem der.`)) forget(notCanceled);
+      else setError(`${notCanceled.length} e-post(er) er fortsatt planlagt. Avbryt dem på resend.com under Emails.`);
+    }
     setSending(false);
   };
 
@@ -220,21 +274,44 @@ export default function NewYearModal({ people, user, onClose }) {
         </div>
         </div>
 
+        <fieldset className="ny-choice" disabled={sending} style={{ marginTop: 20 }}>
+          <legend className="bt-label">Når skal den sendes?</legend>
+          <button type="button" aria-pressed={!planned} onClick={() => { setPlanned(false); setError(""); }}>Send nå</button>
+          <button type="button" aria-pressed={planned} onClick={() => { setPlanned(true); setError(""); }}>🕒 Velg dato og klokkeslett</button>
+          {planned && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
+              <div style={{ flex: "1 1 150px" }}>
+                <label className="bt-label" htmlFor="ny-date">Dato</label>
+                <input id="ny-date" type="date" className="bt-input" min={toDate(new Date())} value={when.date}
+                  onChange={(e) => { setWhen((w) => ({ ...w, date: e.target.value })); setError(""); }} />
+              </div>
+              <div style={{ flex: "1 1 110px" }}>
+                <label className="bt-label" htmlFor="ny-time">Klokkeslett</label>
+                <input id="ny-time" type="time" className="bt-input" value={when.time}
+                  onChange={(e) => { setWhen((w) => ({ ...w, time: e.target.value })); setError(""); }} />
+              </div>
+            </div>
+          )}
+          {plannedPeople.length > 0 && (
+            <button type="button" onClick={cancelPlanned} style={{ color: "#B91C1C", marginTop: 8 }}>Avbryt planlagte ({plannedPeople.length})</button>
+          )}
+        </fieldset>
+
         <div role="status" aria-live="polite">
-          {!sending && (sentCount > 0 || failedCount > 0) && (
+          {!sending && (sentCount > 0 || failedCount > 0 || plannedPeople.length > 0) && (
             <div style={{ ...BADGE[failedCount ? "failed" : "sent"], borderRadius: 9, padding: "10px 14px", fontSize: 13, fontWeight: 600 }}>
               {failedCount
-                ? `Sendt til ${sentCount} av ${people.length}. ${failedCount} feilet – trykk send for å prøve på nytt.`
-                : `✓ Sendt til ${sentCount} av ${people.length}${unsent.length ? `. ${unsent.length} har ikke fått hilsenen.` : ". Alle har fått hilsenen!"}`}
+                ? `Sendt til ${sentCount} av ${people.length}${plannedPeople.length ? `, planlagt til ${plannedPeople.length}` : ""}. ${failedCount} feilet – trykk send for å prøve på nytt.`
+                : `✓ Sendt til ${sentCount} av ${people.length}${plannedPeople.length ? `, planlagt til ${plannedPeople.length}` : ""}${unsent.length ? `. ${unsent.length} har ikke fått hilsenen.` : plannedPeople.length ? "." : ". Alle har fått hilsenen!"}`}
             </div>
           )}
         </div>
         {error && <span className="bt-error" role="alert">{error}</span>}
 
         <div className="bt-modal-actions">
-          <button className="bt-btn-ghost" onClick={close} disabled={sending}>{sentCount > 0 ? "Lukk" : "Avbryt"}</button>
+          <button className="bt-btn-ghost" onClick={close} disabled={sending}>{unsent.length < people.length ? "Lukk" : "Avbryt"}</button>
           <button className="bt-btn-submit" onClick={sendAll} disabled={sending || testing || recipients.length === 0}>
-            {sending ? "Sender…" : unsent.length === 0 ? "Ferdig ✓" : `Send til ${recipients.length}`}
+            {sending ? "Jobber…" : unsent.length === 0 ? "Ferdig ✓" : planned ? `Planlegg til ${recipients.length}` : `Send til ${recipients.length}`}
           </button>
         </div>
       </div>
