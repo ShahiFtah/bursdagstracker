@@ -1,0 +1,22 @@
+// Husker i denne nettleseren hvem som har fått nyttårshilsenen: { personId: tidspunkt }.
+
+// I desember ønsker vi godt nytt år for året som kommer, ellers for året vi er i.
+export function newYear() {
+  const d = new Date();
+  return d.getMonth() === 11 ? d.getFullYear() + 1 : d.getFullYear();
+}
+
+// Knappen vises bare fra og med 25. desember til og med 3. januar.
+export function isNewYearSeason(d = new Date()) {
+  return (d.getMonth() === 11 && d.getDate() >= 25) || (d.getMonth() === 0 && d.getDate() <= 3);
+}
+const key = () => `bt-nyttar-${newYear()}`;
+
+export function loadSent() {
+  try { return JSON.parse(localStorage.getItem(key())) || {}; } catch { return {}; }
+}
+export function markSent(id) {
+  const at = new Date().toISOString();
+  try { localStorage.setItem(key(), JSON.stringify({ ...loadSent(), [id]: at })); } catch { /* privat modus */ }
+  return at;
+}

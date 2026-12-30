@@ -1,6 +1,8 @@
 import { useState, useMemo, useEffect } from "react";
 
 import { SUPABASE_URL, authHeaders, readSessionFromUrl, getUser, sendLoginLink, signOut } from "./auth.js";
+import NewYearModal from "./NewYearModal.jsx";
+import { newYear, loadSent, isNewYearSeason } from "./newYearStatus.js";
 
 const db = {
   async getAll() {
@@ -67,8 +69,8 @@ const css = `
 
   .bt-err-banner { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 9px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: #DC2626; }
 
-  .bt-toolbar { display: flex; gap: 10px; margin-bottom: 14px; align-items: center; }
-  .bt-search-wrap { flex: 1; position: relative; }
+  .bt-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }
+  .bt-search-wrap { flex: 1 1 200px; position: relative; }
   .bt-search-ico { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: #9AA5B4; font-size: 15px; pointer-events: none; }
   .bt-search { width: 100%; padding: 10px 14px 10px 38px; border: 1px solid #E4E7EB; border-radius: 9px; font-size: 14px; background: #fff; color: #1F2933; font-family: 'Outfit', sans-serif; outline: none; transition: border-color .15s, box-shadow .15s; }
   .bt-search:focus { border-color: #1D4ED8; box-shadow: 0 0 0 3px #EFF6FF; }
@@ -202,6 +204,9 @@ function BirthdayTracker({ user, onSignOut }) {
   const [form, setForm] = useState({ name: "", birthday: "", email: "", department: "" });
   const [errors, setErrors] = useState({});
 
+  // Nyttårshilsen til alle
+  const [showNewYear, setShowNewYear] = useState(false);
+
   // Email modal
   const [emailTarget, setEmailTarget] = useState(null);
   const [emailMessage, setEmailMessage] = useState("");
@@ -226,6 +231,8 @@ function BirthdayTracker({ user, onSignOut }) {
   );
 
   const todayPeople = people.filter(p => getDaysUntil(p.birthday) === 0);
+  const newYearSent = loadSent();
+  const newYearCount = people.filter(p => newYearSent[p.id]).length;
   const nextUp = sorted.find(p => getDaysUntil(p.birthday) > 0);
 
   // Add person
@@ -380,7 +387,18 @@ function BirthdayTracker({ user, onSignOut }) {
             <button className="bt-btn-primary" onClick={() => setShowModal(true)} disabled={loading} aria-label="Legg til ny person">
               <span aria-hidden="true">+</span> Legg til
             </button>
+            {isNewYearSeason() && (
+              <button className="bt-btn-primary" onClick={() => setShowNewYear(true)} disabled={loading || people.length === 0} aria-label="Send nyttårshilsen til alle">
+                <span aria-hidden="true">🎆</span> Nyttårshilsen
+              </button>
+            )}
           </div>
+
+          {isNewYearSeason() && newYearCount > 0 && (
+            <div className="bt-db-badge" role="status">
+              🎆 Nyttårshilsen {newYear()}: sendt til {newYearCount} av {people.length}
+            </div>
+          )}
 
           <div className="bt-card" role="region" aria-label="Bursdagsliste">
             <div className="bt-thead" aria-hidden="true">
@@ -497,6 +515,8 @@ function BirthdayTracker({ user, onSignOut }) {
           </div>
         </div>
       )}
+
+      {showNewYear && <NewYearModal people={people} onClose={() => setShowNewYear(false)} />}
 
       {/* Send email modal */}
       {emailTarget && (
