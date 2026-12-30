@@ -18,7 +18,8 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "Kunne ikke sjekke innlogging" });
   }
 
-  const { name, email, message } = req.body || {};
+  const { name, email, message, type } = req.body || {};
+  const isNewYear = type === "nyttar";
   if (!name || !email || !message) {
     return res.status(400).json({ error: "Mangler navn, e-post eller melding" });
   }
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         from: fromEmail(),
         to: [String(email).trim()],
-        subject: `En hilsen til deg, ${String(name).replace(/[\r\n]/g, " ")}!`,
+        subject: `${isNewYear ? "🎆 Godt nytt år" : "En hilsen til deg"}, ${String(name).replace(/[\r\n]/g, " ")}!`,
         html: `
           <!DOCTYPE html>
           <html lang="no">
@@ -58,8 +59,8 @@ export default async function handler(req, res) {
                 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
                   <tr>
                     <td style="background:#1D4ED8;padding:36px 40px;text-align:center;">
-                      <div style="font-size:48px;margin-bottom:12px;">✉️</div>
-                      <h1 style="margin:0;color:#fff;font-size:26px;font-weight:700;">En hilsen til deg</h1>
+                      <div style="font-size:48px;margin-bottom:12px;">${isNewYear ? "🎆" : "✉️"}</div>
+                      <h1 style="margin:0;color:#fff;font-size:26px;font-weight:700;">${isNewYear ? "Godt nytt år!" : "En hilsen til deg"}</h1>
                     </td>
                   </tr>
                   <tr>
