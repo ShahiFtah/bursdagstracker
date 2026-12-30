@@ -1,5 +1,6 @@
 // api/send-manual-email.js
 import { resendKey, fromEmail, missingConfig, fetchPeople, esc, requireAllowedUser } from "./_config.js";
+import { newYearEmail } from "./_newYearEmail.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -11,14 +12,17 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: `Mangler miljøvariabler: ${missing.join(", ")}` });
   }
 
+  let auth;
   try {
-    const auth = await requireAllowedUser(req);
+    auth = await requireAllowedUser(req);
     if (!auth.ok) return res.status(auth.status).json({ error: auth.error });
   } catch (e) {
     return res.status(500).json({ error: "Kunne ikke sjekke innlogging" });
   }
 
-  const { name, email, message, type } = req.body || {};
+  const { name, message, type, style, test, scheduledAt } = req.body || {};
+  // En test går alltid til den som er innlogget, uansett hva som sendes inn.
+  const email = test === true ? auth.email : req.body?.email;
   const isNewYear = type === "nyttar";
   if (!name || !email || !message) {
     return res.status(400).json({ error: "Mangler navn, e-post eller melding" });
@@ -27,9 +31,19 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Meldingen er for lang" });
   }
 
+  // Planlagt sending: Resend tar imot tidspunkter opptil 30 dager fram i tid.
+  let sendAt = null;
+  if (scheduledAt && test !== true) {
+    sendAt = new Date(scheduledAt);
+    const inMs = sendAt.getTime() - Date.now();
+    if (!(inMs > 0 && inMs <= 30 * 86400000)) {
+      return res.status(400).json({ error: "Tidspunktet må være fram i tid, og innen 30 dager" });
+    }
+  }
+
   // Send bare til personer som faktisk står i bursdagslisten.
   // Det hindrer at fremmede bruker endepunktet til å sende e-post til hvem som helst.
-  try {
+  if (test !== true) try {
     const match = await fetchPeople(`select=id&email=eq.${encodeURIComponent(String(email).trim())}&limit=1`);
     if (!Array.isArray(match) || match.length === 0) {
       return res.status(403).json({ error: "Mottakeren finnes ikke i listen" });
@@ -39,6 +53,7 @@ export default async function handler(req, res) {
   }
 
   try {
+    const newYear = isNewYear ? newYearEmail({ name, message, style }) : null;
     const emailRes = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -48,8 +63,9 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         from: fromEmail(),
         to: [String(email).trim()],
-        subject: `${isNewYear ? "🎆 Godt nytt år" : "En hilsen til deg"}, ${String(name).replace(/[\r\n]/g, " ")}!`,
-        html: `
+        ...(sendAt && { scheduled_at: sendAt.toISOString() }),
+        subject: newYear ? newYear.subject : `En hilsen til deg, ${String(name).replace(/[\r\n]/g, " ")}!`,
+        html: newYear ? newYear.html : `
           <!DOCTYPE html>
           <html lang="no">
           <head><meta charset="UTF-8"></head>
@@ -59,8 +75,8 @@ export default async function handler(req, res) {
                 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
                   <tr>
                     <td style="background:#1D4ED8;padding:36px 40px;text-align:center;">
-                      <div style="font-size:48px;margin-bottom:12px;">${isNewYear ? "🎆" : "✉️"}</div>
-                      <h1 style="margin:0;color:#fff;font-size:26px;font-weight:700;">${isNewYear ? "Godt nytt år!" : "En hilsen til deg"}</h1>
+                      <div style="font-size:48px;margin-bottom:12px;">✉️</div>
+                      <h1 style="margin:0;color:#fff;font-size:26px;font-weight:700;">En hilsen til deg</h1>
                     </td>
                   </tr>
                   <tr>
@@ -94,7 +110,8 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: err.message || "Kunne ikke sende e-post" });
     }
 
-    return res.status(200).json({ message: `E-post sendt til ${email}` });
+    const { id } = await emailRes.json().catch(() => ({}));
+    return res.status(200).json({ message: sendAt ? `E-post planlagt til ${email}` : `E-post sendt til ${email}`, id });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
