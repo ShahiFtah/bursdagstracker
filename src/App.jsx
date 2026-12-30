@@ -516,7 +516,7 @@ function BirthdayTracker({ user, onSignOut }) {
         </div>
       )}
 
-      {showNewYear && <NewYearModal people={people} onClose={() => setShowNewYear(false)} />}
+      {showNewYear && <NewYearModal people={people} user={user} onClose={() => setShowNewYear(false)} />}
 
       {/* Send email modal */}
       {emailTarget && (

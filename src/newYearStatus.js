@@ -15,6 +15,13 @@ const key = () => `bt-nyttar-${newYear()}`;
 export function loadSent() {
   try { return JSON.parse(localStorage.getItem(key())) || {}; } catch { return {}; }
 }
+// Teksten og utseendet du har valgt, så det er der neste gang du åpner vinduet.
+export function loadDraft() {
+  try { return JSON.parse(localStorage.getItem(`${key()}-utkast`)) || {}; } catch { return {}; }
+}
+export function saveDraft(draft) {
+  try { localStorage.setItem(`${key()}-utkast`, JSON.stringify(draft)); } catch { /* privat modus */ }
+}
 export function markSent(id) {
   const at = new Date().toISOString();
   try { localStorage.setItem(key(), JSON.stringify({ ...loadSent(), [id]: at })); } catch { /* privat modus */ }
